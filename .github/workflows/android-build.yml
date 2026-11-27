@@ -80,10 +80,6 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: TEMP show Room schema
-        shell: bash
-        run: find app/schemas -name '*.json' -exec grep -h '"createSql"\|"identityHash"' {} +
-
       - name: Upload debug APK
         uses: actions/upload-artifact@v5
         with:

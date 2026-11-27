@@ -4,6 +4,7 @@ import android.util.Log
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.prompt.Feature
 import com.google.mlkit.genai.prompt.GenerateContentRequest
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
@@ -110,7 +111,6 @@ class GeminiNanoExtractor {
                         _state.value = NanoState(NanoAvailability.AVAILABLE)
                     is DownloadStatus.DownloadFailed ->
                         _state.value = NanoState(NanoAvailability.DOWNLOADABLE, message = describe(status.e))
-                    else -> Unit
                 }
             }
         } catch (e: Exception) {
@@ -121,7 +121,7 @@ class GeminiNanoExtractor {
     suspend fun extract(input: NanoInput): NanoResult {
         val userText = buildUserPrompt(input)
         return try {
-            val builder = if (model.isSystemPromptAvailable()) {
+            val builder = if (Feature.SYSTEM_PROMPT in model.getAvailableFeatures()) {
                 GenerateContentRequest.Builder(SystemInstruction(SYSTEM_PROMPT), TextPart(userText))
             } else {
                 GenerateContentRequest.Builder(TextPart(SYSTEM_PROMPT + "\n\n" + userText))
