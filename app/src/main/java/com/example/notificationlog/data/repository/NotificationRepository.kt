@@ -42,14 +42,15 @@ class NotificationRepository(
     /**
      * 수신한 알림을 저장한다.
      * 1) 진행 중 알림 제외 설정, 2) 앱별 기록 규칙, 3) 짧은 시간 내 동일 내용 재게시, 4) 해시 중복
-     * 순서로 검사한 뒤 저장하며, 실제로 저장되면 true 를 반환한다.
+     * 순서로 검사한 뒤 저장한다.
+     * @return 저장된 알림 ID, 저장하지 않았으면 null
      */
-    suspend fun record(captured: CapturedNotification): Boolean {
-        if (captured.isOngoing && settings.excludeOngoingNow()) return false
-        if (!appRules.shouldRecord(captured.packageName)) return false
+    suspend fun record(captured: CapturedNotification): Long? {
+        if (captured.isOngoing && settings.excludeOngoingNow()) return null
+        if (!appRules.shouldRecord(captured.packageName)) return null
 
         val since = captured.postedAt - DUPLICATE_WINDOW_MS
-        if (dao.countRecentSame(captured.packageName, captured.title, captured.text, since) > 0) return false
+        if (dao.countRecentSame(captured.packageName, captured.title, captured.text, since) > 0) return null
 
         val entity = NotificationEntity(
             postedAt = captured.postedAt,
@@ -62,7 +63,7 @@ class NotificationRepository(
             hash = hashOf(captured),
         )
         // hash 고유 인덱스 충돌 시 IGNORE → -1
-        return dao.insert(entity) != -1L
+        return dao.insert(entity).takeIf { it != -1L }
     }
 
     suspend fun setFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite)

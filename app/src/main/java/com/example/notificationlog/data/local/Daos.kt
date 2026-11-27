@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
+import androidx.room.Update
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
@@ -120,4 +121,39 @@ interface SettingDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(setting: SettingEntity)
+}
+
+@Dao
+interface ScheduleCandidateDao {
+    /** dedupKey 가 같은 후보가 이미 있으면 무시하고 -1 을 반환한다. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entity: ScheduleCandidateEntity): Long
+
+    @Update
+    suspend fun update(entity: ScheduleCandidateEntity)
+
+    @Query("SELECT * FROM schedule_candidates WHERE status = :status ORDER BY startMillis")
+    fun observeByStatus(status: String): Flow<List<ScheduleCandidateEntity>>
+
+    @Query("SELECT status, COUNT(*) AS cnt FROM schedule_candidates GROUP BY status")
+    fun observeStatusCounts(): Flow<List<StatusCountRow>>
+
+    @Query("SELECT * FROM schedule_candidates WHERE status = :status ORDER BY receivedAt LIMIT :limit")
+    suspend fun listByStatus(status: String, limit: Int): List<ScheduleCandidateEntity>
+
+    @Query("SELECT * FROM schedule_candidates WHERE id = :id")
+    suspend fun getById(id: Long): ScheduleCandidateEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM schedule_candidates WHERE dedupKey = :dedupKey AND id != :exceptId)")
+    suspend fun existsKey(dedupKey: String, exceptId: Long): Boolean
+
+    @Query("UPDATE schedule_candidates SET status = :status, calendarEventId = :eventId WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String, eventId: Long?)
+
+    /** 일정 시각이 지난 지 오래된 후보 정리 */
+    @Query("DELETE FROM schedule_candidates WHERE endMillis < :cutoff")
+    suspend fun deleteEndedBefore(cutoff: Long): Int
+
+    @Query("DELETE FROM schedule_candidates")
+    suspend fun deleteAll()
 }

@@ -130,3 +130,48 @@ object NotificationCategories {
         }
     }
 }
+
+/** 알림에서 감지한 일정 후보 */
+data class ScheduleCandidate(
+    val id: Long,
+    val notificationId: Long,
+    val packageName: String,
+    val appName: String,
+    val sourceTitle: String,
+    val sourceText: String,
+    val receivedAt: Long,
+    val title: String,
+    val startMillis: Long,
+    val endMillis: Long,
+    val allDay: Boolean,
+    val location: String?,
+    /** 0.0 ~ 1.0 */
+    val confidence: Float,
+    val analyzedBy: AnalysisSource,
+    val status: ScheduleStatus,
+    val calendarEventId: Long?,
+)
+
+/** 일정 후보를 마지막으로 분석한 방식 */
+enum class AnalysisSource(val label: String) {
+    RULE("규칙"),
+    NANO("Gemini Nano"),
+}
+
+enum class ScheduleStatus(val label: String) {
+    /** 기기 내 AI(Gemini Nano) 분석 대기 - 앱이 화면에 있을 때 처리된다 */
+    PENDING("분석 대기"),
+    SUGGESTED("추천"),
+    ADDED("추가됨"),
+    DISMISSED("무시됨"),
+}
+
+/** 일정 감지 동작 방식 */
+enum class ScheduleMode(val label: String, val description: String) {
+    SUGGEST("추천만", "감지한 일정을 목록에 보여 주고, 사용자가 눌러서 캘린더에 추가합니다"),
+    AUTO("확실한 일정 자동 추가", "확신도가 높은 일정은 선택한 캘린더에 바로 추가합니다");
+
+    companion object {
+        fun fromName(name: String?): ScheduleMode = entries.firstOrNull { it.name == name } ?: SUGGEST
+    }
+}

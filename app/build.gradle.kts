@@ -55,6 +55,8 @@ kotlin {
 
 ksp {
     arg("room.generateKotlin", "true")
+    // DB 스키마를 app/schemas 에 기록해 버전 간 마이그레이션을 검증할 수 있게 한다.
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -82,4 +84,9 @@ dependencies {
     implementation(libs.androidx.paging.compose)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
+
+    // Gemini Nano (ML Kit GenAI Prompt API) - 기기 내 AICore 에서 실행, 알림 내용은 외부로 전송되지 않음
+    implementation(libs.mlkit.genai.prompt)
+
+    testImplementation(libs.junit)
 }

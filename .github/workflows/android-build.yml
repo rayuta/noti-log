@@ -64,6 +64,26 @@ jobs:
         shell: bash
         run: ./gradlew assembleDebug --stacktrace --warning-mode all 2>&1 | tee build-log.txt
 
+      - name: Run unit tests
+        shell: bash
+        run: ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee -a build-log.txt
+
+      # 최종 APK 의 권한 목록을 실행 요약에 남겨, 인터넷 권한이 없는지 확인할 수 있게 한다.
+      - name: Show APK permissions
+        shell: bash
+        run: |
+          AAPT="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort | tail -n 1)"
+          {
+            echo '### APK permissions'
+            echo '```'
+            "$AAPT" dump permissions app/build/outputs/apk/debug/app-debug.apk
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: TEMP show Room schema
+        shell: bash
+        run: find app/schemas -name '*.json' -exec grep -h '"createSql"\|"identityHash"' {} +
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v5
         with:
@@ -91,5 +111,6 @@ jobs:
           path: |
             build-log.txt
             app/build/reports/
+            app/build/test-results/
             app/build/outputs/logs/
           if-no-files-found: ignore

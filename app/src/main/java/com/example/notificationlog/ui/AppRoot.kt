@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -21,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,6 +51,7 @@ import com.example.notificationlog.ui.detail.DetailScreen
 import com.example.notificationlog.ui.filter.FilterListScreen
 import com.example.notificationlog.ui.filter.FilterResultScreen
 import com.example.notificationlog.ui.home.HomeScreen
+import com.example.notificationlog.ui.schedule.ScheduleScreen
 import com.example.notificationlog.ui.search.SearchScreen
 import com.example.notificationlog.ui.settings.AppSelectionScreen
 import com.example.notificationlog.ui.settings.SettingsScreen
@@ -62,6 +65,7 @@ private object Routes {
     const val HOME = "home"
     const val SEARCH = "search"
     const val FILTERS = "filters"
+    const val SCHEDULE = "schedule"
     const val SETTINGS = "settings"
     const val APP_SELECTION = "app_selection"
     const val DETAIL = "detail/{id}"
@@ -76,6 +80,7 @@ private data class TopLevelDestination(val route: String, val label: String, val
 private val topLevelDestinations = listOf(
     TopLevelDestination(Routes.HOME, "알림", Icons.Filled.Home),
     TopLevelDestination(Routes.SEARCH, "검색", Icons.Filled.Search),
+    TopLevelDestination(Routes.SCHEDULE, "일정", Icons.Filled.DateRange),
     TopLevelDestination(Routes.FILTERS, "필터", Icons.AutoMirrored.Filled.List),
     TopLevelDestination(Routes.SETTINGS, "설정", Icons.Filled.Settings),
 )
@@ -109,11 +114,18 @@ fun AppRoot(rootViewModel: AppRootViewModel = viewModel(factory = AppRootViewMod
     val onboardingDone by rootViewModel.onboardingDone.collectAsStateWithLifecycle()
     var showPrivacy by remember { mutableStateOf(false) }
 
+    val scope = rememberCoroutineScope()
+
     // 설정 화면에서 돌아올 때마다 권한 상태를 다시 확인해 UI 를 자동 갱신한다.
+    // 또한 Gemini Nano 는 앱이 화면에 있을 때만 쓸 수 있으므로, 이때 대기 중인 일정 후보를 분석한다.
     LifecycleResumeEffect(Unit) {
         NotificationAccess.refresh(context)
         NotificationAccess.requestRebindIfNeeded(context)
-        onPauseOrDispose { }
+        val container = (context.applicationContext as NotificationLogApp).container
+        val job = scope.launch {
+            runCatching { container.scheduleDetector.processPending() }
+        }
+        onPauseOrDispose { job.cancel() }
     }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -159,6 +171,9 @@ fun AppRoot(rootViewModel: AppRootViewModel = viewModel(factory = AppRootViewMod
             }
             composable(Routes.SEARCH) {
                 SearchScreen(onOpenDetail = { navController.navigate(Routes.detail(it)) })
+            }
+            composable(Routes.SCHEDULE) {
+                ScheduleScreen()
             }
             composable(Routes.FILTERS) {
                 FilterListScreen(onOpenFilter = { navController.navigate(Routes.filterResult(it)) })

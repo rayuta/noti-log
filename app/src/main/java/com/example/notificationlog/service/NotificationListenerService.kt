@@ -42,8 +42,10 @@ class NotificationLogListenerService : NotificationListenerService() {
         scope.launch {
             try {
                 val captured = NotificationParser.parse(this@NotificationLogListenerService, sbn)
-                val saved = container.notificationRepository.record(captured)
-                if (saved) NotificationParser.cacheIconIfNeeded(this@NotificationLogListenerService, sbn)
+                val id = container.notificationRepository.record(captured) ?: return@launch
+                NotificationParser.cacheIconIfNeeded(this@NotificationLogListenerService, sbn)
+                // 일정 감지 (규칙 기반 1차 분석, 기기 안에서만 처리)
+                container.scheduleDetector.onNotificationRecorded(id, captured)
             } catch (e: Exception) {
                 // 한 건 처리 실패가 서비스 전체를 중단시키지 않도록 로그만 남긴다 (알림 내용은 로그에 남기지 않음).
                 Log.w(TAG, "알림 저장 실패: ${sbn.packageName}", e)

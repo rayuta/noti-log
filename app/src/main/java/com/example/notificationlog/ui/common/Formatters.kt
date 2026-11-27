@@ -19,6 +19,19 @@ object Formatters {
     private val fullDateTime = DateTimeFormatter.ofPattern("yyyy년 M월 d일 a h:mm", Locale.KOREAN)
     private val detailDateTime = DateTimeFormatter.ofPattern("yyyy년 M월 d일 (E) a h:mm:ss", Locale.KOREAN)
     private val shortDateFormat = DateTimeFormatter.ofPattern("yy.MM.dd", Locale.KOREAN)
+    private val scheduleDate = DateTimeFormatter.ofPattern("M월 d일 (E)", Locale.KOREAN)
+    private val scheduleDateWithYear = DateTimeFormatter.ofPattern("yyyy년 M월 d일 (E)", Locale.KOREAN)
+
+    /** 일정 표시용: "12월 3일 (목) 오후 3:30 ~ 오후 4:30", 종일이면 "12월 10일 (목) 종일" */
+    fun scheduleRange(startMillis: Long, endMillis: Long, allDay: Boolean): String {
+        val start = Instant.ofEpochMilli(startMillis).atZone(zone)
+        val datePart = if (start.year == LocalDate.now(zone).year) scheduleDate.format(start)
+        else scheduleDateWithYear.format(start)
+        if (allDay) return "$datePart 종일"
+        val end = Instant.ofEpochMilli(endMillis).atZone(zone)
+        val endPart = if (end.toLocalDate() == start.toLocalDate()) timeOnly.format(end) else monthDayTime.format(end)
+        return "$datePart ${timeOnly.format(start)} ~ $endPart"
+    }
 
     /** 목록용: 오늘이면 시간만, 올해면 월/일, 그 외에는 연도까지 */
     fun listTime(millis: Long): String {

@@ -6,8 +6,12 @@ import com.example.notificationlog.data.repository.AppRuleRepository
 import com.example.notificationlog.data.repository.FilterRepository
 import com.example.notificationlog.data.repository.InstalledAppsRepository
 import com.example.notificationlog.data.repository.NotificationRepository
+import com.example.notificationlog.data.repository.ScheduleRepository
 import com.example.notificationlog.data.repository.SettingsRepository
 import com.example.notificationlog.export.NotificationExporter
+import com.example.notificationlog.schedule.CalendarWriter
+import com.example.notificationlog.schedule.GeminiNanoExtractor
+import com.example.notificationlog.schedule.ScheduleDetector
 
 /**
  * 간단한 수동 의존성 주입 컨테이너.
@@ -28,4 +32,10 @@ class AppContainer(context: Context) {
     val filterRepository = FilterRepository(database.keywordFilterDao())
     val installedAppsRepository = InstalledAppsRepository(appContext)
     val notificationExporter = NotificationExporter(appContext, notificationRepository)
+
+    // 일정 감지 (규칙 기반 + Gemini Nano, 모두 기기 안에서 처리)
+    val scheduleRepository = ScheduleRepository(database.scheduleCandidateDao())
+    val geminiNano = GeminiNanoExtractor()
+    val calendarWriter = CalendarWriter(appContext)
+    val scheduleDetector = ScheduleDetector(scheduleRepository, settingsRepository, geminiNano, calendarWriter)
 }

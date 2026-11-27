@@ -22,6 +22,7 @@ class NotificationLogApp : Application() {
         CleanupWorker.schedule(this)
         appScope.launch {
             runCatching { container.notificationRepository.cleanupExpired() }
+            runCatching { container.scheduleRepository.cleanup() }
         }
     }
 }

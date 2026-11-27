@@ -17,8 +17,9 @@ class CleanupWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result = try {
-        val repository = (applicationContext as NotificationLogApp).container.notificationRepository
-        repository.cleanupExpired()
+        val container = (applicationContext as NotificationLogApp).container
+        container.notificationRepository.cleanupExpired()
+        container.scheduleRepository.cleanup()
         Result.success()
     } catch (e: Exception) {
         Result.retry()

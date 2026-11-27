@@ -59,7 +59,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun deleteAll() {
-        viewModelScope.launch { notifications.deleteAll() }
+        viewModelScope.launch {
+            notifications.deleteAll()
+            container.scheduleRepository.deleteAll()
+        }
     }
 
     fun exportAll(uri: Uri) = exportController.start(viewModelScope, uri, NotificationQuery())

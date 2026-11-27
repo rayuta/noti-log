@@ -4,6 +4,7 @@ import com.example.notificationlog.data.local.SettingDao
 import com.example.notificationlog.data.local.SettingEntity
 import com.example.notificationlog.domain.RecordMode
 import com.example.notificationlog.domain.RetentionPeriod
+import com.example.notificationlog.domain.ScheduleMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,6 +22,29 @@ class SettingsRepository(private val dao: SettingDao) {
     /** 첫 실행 개인정보 안내를 확인했는지 여부 */
     val onboardingDone: Flow<Boolean> = dao.observe(KEY_ONBOARDING_DONE).map { it == "true" }
 
+    // ---- 일정 감지 ----
+
+    /** 알림에서 일정 감지 사용 여부 (기본: 켜짐, 모든 분석은 기기 안에서 수행) */
+    val scheduleEnabled: Flow<Boolean> = dao.observe(KEY_SCHEDULE_ENABLED).map { it?.toBooleanStrictOrNull() ?: true }
+    val scheduleMode: Flow<ScheduleMode> = dao.observe(KEY_SCHEDULE_MODE).map { ScheduleMode.fromName(it) }
+    /** 일정을 저장할 캘린더 ID (CalendarContract.Calendars._ID). null 이면 미선택 */
+    val scheduleCalendarId: Flow<Long?> = dao.observe(KEY_SCHEDULE_CALENDAR).map { it?.toLongOrNull() }
+    /** Gemini Nano 사용 여부 (기기가 지원할 때만 실제로 사용) */
+    val useNano: Flow<Boolean> = dao.observe(KEY_USE_NANO).map { it?.toBooleanStrictOrNull() ?: true }
+
+    suspend fun scheduleEnabledNow(): Boolean = dao.get(KEY_SCHEDULE_ENABLED)?.toBooleanStrictOrNull() ?: true
+    suspend fun scheduleModeNow(): ScheduleMode = ScheduleMode.fromName(dao.get(KEY_SCHEDULE_MODE))
+    suspend fun scheduleCalendarIdNow(): Long? = dao.get(KEY_SCHEDULE_CALENDAR)?.toLongOrNull()
+    suspend fun useNanoNow(): Boolean = dao.get(KEY_USE_NANO)?.toBooleanStrictOrNull() ?: true
+    /** 마지막으로 확인한 Gemini Nano 사용 가능 여부 (백그라운드에서는 확인할 수 없어 저장해 둔다) */
+    suspend fun nanoAvailableNow(): Boolean = dao.get(KEY_NANO_AVAILABLE) == "true"
+
+    suspend fun setScheduleEnabled(enabled: Boolean) = put(KEY_SCHEDULE_ENABLED, enabled.toString())
+    suspend fun setScheduleMode(mode: ScheduleMode) = put(KEY_SCHEDULE_MODE, mode.name)
+    suspend fun setScheduleCalendarId(id: Long) = put(KEY_SCHEDULE_CALENDAR, id.toString())
+    suspend fun setUseNano(use: Boolean) = put(KEY_USE_NANO, use.toString())
+    suspend fun setNanoAvailable(available: Boolean) = put(KEY_NANO_AVAILABLE, available.toString())
+
     suspend fun retentionNow(): RetentionPeriod = RetentionPeriod.fromDays(dao.get(KEY_RETENTION)?.toIntOrNull())
     suspend fun recordModeNow(): RecordMode = RecordMode.fromName(dao.get(KEY_RECORD_MODE))
     suspend fun excludeOngoingNow(): Boolean = dao.get(KEY_EXCLUDE_ONGOING)?.toBooleanStrictOrNull() ?: true
@@ -37,5 +61,10 @@ class SettingsRepository(private val dao: SettingDao) {
         const val KEY_RECORD_MODE = "record_mode"
         const val KEY_EXCLUDE_ONGOING = "exclude_ongoing"
         const val KEY_ONBOARDING_DONE = "onboarding_done"
+        const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
+        const val KEY_SCHEDULE_MODE = "schedule_mode"
+        const val KEY_SCHEDULE_CALENDAR = "schedule_calendar_id"
+        const val KEY_USE_NANO = "schedule_use_nano"
+        const val KEY_NANO_AVAILABLE = "nano_available"
     }
 }

@@ -67,3 +67,41 @@ data class AppCountRow(
     @ColumnInfo(name = "appName") val appName: String,
     @ColumnInfo(name = "cnt") val count: Int,
 )
+
+/**
+ * 알림에서 감지한 일정 후보.
+ * dedupKey(앱 + 날짜 + 시각) 고유 인덱스로 같은 일정이 여러 알림으로 와도 한 번만 저장한다.
+ */
+@Entity(
+    tableName = "schedule_candidates",
+    indices = [
+        Index(value = ["dedupKey"], unique = true),
+        Index(value = ["status", "startMillis"]),
+    ],
+)
+data class ScheduleCandidateEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val notificationId: Long,
+    val packageName: String,
+    val appName: String,
+    val sourceTitle: String,
+    val sourceText: String,
+    val receivedAt: Long,
+    val title: String,
+    val startMillis: Long,
+    val endMillis: Long,
+    val allDay: Boolean,
+    val location: String?,
+    val confidence: Float,
+    val analyzedBy: String,
+    val status: String,
+    val calendarEventId: Long?,
+    val dedupKey: String,
+    val createdAt: Long,
+)
+
+/** 상태별 일정 후보 수 */
+data class StatusCountRow(
+    @ColumnInfo(name = "status") val status: String,
+    @ColumnInfo(name = "cnt") val count: Int,
+)
