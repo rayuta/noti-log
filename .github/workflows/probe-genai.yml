@@ -1,0 +1,28 @@
+name: Probe GenAI API (temporary)
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - shell: bash
+        run: |
+          set -x
+          B=https://dl.google.com/android/maven2/com/google/mlkit
+          curl -fsSL https://dl.google.com/android/maven2/com/google/mlkit/group-index.xml | grep -i genai || true
+          for a in genai-prompt genai-common; do
+            curl -fsSL $B/$a/maven-metadata.xml || true
+          done
+          V=$(curl -fsSL $B/genai-prompt/maven-metadata.xml | grep -oP '(?<=<latest>)[^<]+')
+          echo "LATEST genai-prompt=$V"
+          curl -fsSL -o p.pom $B/genai-prompt/$V/genai-prompt-$V.pom && cat p.pom
+          mkdir w && cd w
+          for a in genai-prompt genai-common; do
+            AV=$V; [ $a = genai-common ] && AV=$(grep -A2 'genai-common' ../p.pom | grep -oP '(?<=<version>)[^<]+' | head -1)
+            curl -fsSL -o $a.aar $B/$a/$AV/$a-$AV.aar || continue
+            mkdir $a && (cd $a && unzip -q ../$a.aar && cat AndroidManifest.xml && unzip -q -o classes.jar -d cls)
+            find $a/cls -name '*.class' | grep -v '\$\$' | grep -iv 'internal\|zz' | sed "s|$a/cls/||; s|\.class$||; s|/|.|g" > $a.list
+            cat $a.list
+            javap -public -cp $a/cls $(cat $a.list) 2>&1 | head -1500
+          done
