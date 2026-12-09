@@ -96,10 +96,12 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
 
-    // Gemini Nano (ML Kit GenAI Prompt API) - 기기 내 AICore 에서 실행, 알림 내용은 외부로 전송되지 않음
-    implementation(libs.mlkit.genai.prompt)
+    // 기기 내 AI 모델 실행 (MediaPipe LLM Inference). 모델 파일(.task)은 사용자가 직접 넣는다.
+    implementation(libs.mediapipe.tasks.genai)
 
     testImplementation(libs.junit)
     // 단위 테스트에서 XLSX 읽기(XmlPullParser)를 실행하기 위한 구현체 (기기에는 내장되어 있음)
     testImplementation(libs.kxml2)
+    // 단위 테스트에서 AI 응답(JSON) 해석을 실행하기 위한 org.json 구현체 (기기에는 내장되어 있음)
+    testImplementation(libs.org.json)
 }

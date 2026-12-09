@@ -3,6 +3,8 @@
 package com.example.notificationlog.ui.schedule
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,7 +56,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,12 +75,12 @@ import com.example.notificationlog.domain.ScheduleMode
 import com.example.notificationlog.domain.ScheduleStatus
 import com.example.notificationlog.schedule.CalendarInfo
 import com.example.notificationlog.schedule.CalendarWriter
-import com.example.notificationlog.schedule.NanoAvailability
-import com.example.notificationlog.schedule.NanoState
+import com.example.notificationlog.schedule.LocalLlmExtractor
+import com.example.notificationlog.schedule.ModelState
+import com.example.notificationlog.schedule.ModelStatus
 import com.example.notificationlog.ui.common.AppIcon
 import com.example.notificationlog.ui.common.CenterMessage
 import com.example.notificationlog.ui.common.Formatters
-import kotlinx.coroutines.delay
 
 /** 일정 탭: 알림에서 감지한 일정 후보 확인 → 캘린더 추가 */
 @Composable
@@ -89,8 +90,12 @@ fun ScheduleScreen(viewModel: ScheduleViewModel = viewModel(factory = ScheduleVi
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
     val counts by viewModel.counts.collectAsStateWithLifecycle()
     val enabled by viewModel.enabled.collectAsStateWithLifecycle()
-    val useNano by viewModel.useNano.collectAsStateWithLifecycle()
-    val nanoState by viewModel.nanoState.collectAsStateWithLifecycle()
+    val useLlm by viewModel.useLlm.collectAsStateWithLifecycle()
+    val modelState by viewModel.modelState.collectAsStateWithLifecycle()
+    // 모델 파일(.task) 선택. 파일 관리자마다 형식 표시가 달라 모든 파일을 허용하고 확장자로 확인한다.
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importModel(uri)
+    }
     val analyzing by viewModel.analyzing.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showSettings by remember { mutableStateOf(false) }
@@ -103,7 +108,7 @@ fun ScheduleScreen(viewModel: ScheduleViewModel = viewModel(factory = ScheduleVi
     }
 
     LaunchedEffect(Unit) {
-        viewModel.refreshNano()
+        viewModel.refreshModel()
         viewModel.events.collect { event ->
             when (event) {
                 is ScheduleUiEvent.Message -> snackbarHostState.showSnackbar(event.text)
@@ -146,16 +151,21 @@ fun ScheduleScreen(viewModel: ScheduleViewModel = viewModel(factory = ScheduleVi
                     )
                 }
             }
-            item(key = "nano") {
-                NanoCard(
-                    state = nanoState,
-                    useNano = useNano,
+            item(key = "model") {
+                ModelCard(
+                    state = modelState,
+                    useLlm = useLlm,
                     pendingCount = counts[ScheduleStatus.PENDING] ?: 0,
                     analyzing = analyzing,
-                    onDownload = viewModel::downloadNano,
-                    onRetry = viewModel::retryDownload,
-                    onStopTracking = viewModel::stopTrackingDownload,
-                    onUseRulesOnly = viewModel::useRulesOnly,
+                    onImport = { modelPicker.launch(arrayOf("*/*")) },
+                    onDelete = viewModel::deleteModel,
+                    onOpenUrl = { url ->
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, "브라우저를 찾을 수 없습니다", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onAnalyze = viewModel::analyzeNow,
                 )
             }
@@ -226,120 +236,98 @@ private fun InfoCard(title: String, body: String, action: String? = null, onActi
     }
 }
 
-/** Gemini Nano 상태 카드 */
-@Composable
-private fun NanoCard(
-    state: NanoState,
-    useNano: Boolean,
-    pendingCount: Int,
-    analyzing: Boolean,
-    onDownload: () -> Unit,
-    onRetry: () -> Unit,
-    onStopTracking: () -> Unit,
-    onUseRulesOnly: () -> Unit,
-    onAnalyze: () -> Unit,
-) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("기기 내 AI (Gemini Nano)", style = MaterialTheme.typography.titleSmall)
-            val status = if (!useNano) "사용 안 함 · 규칙 기반으로 분석합니다" else when (state.availability) {
-                NanoAvailability.UNAVAILABLE -> "이 기기에서 지원되지 않아 규칙 기반으로 분석합니다"
-                else -> state.availability.label
-            }
-            Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            if (useNano) when (state.availability) {
-                NanoAvailability.DOWNLOADABLE -> {
-                    Text(
-                        "모델은 시스템(AICore)이 내려받으며 용량이 클 수 있습니다. Wi‑Fi 연결을 권장합니다. " +
-                            "다운로드 전에도 일정 감지는 규칙 기반으로 동작합니다.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onDownload) { Text(if (state.message != null) "다시 시도" else "모델 다운로드") }
-                        TextButton(onClick = onUseRulesOnly) { Text("규칙 기반만 사용") }
-                    }
-                }
-                NanoAvailability.DOWNLOADING -> DownloadProgress(state, onRetry, onStopTracking, onUseRulesOnly)
-                NanoAvailability.AVAILABLE -> {
-                    Text(
-                        "알림 내용은 기기 밖으로 나가지 않습니다. Gemini Nano는 앱이 화면에 있을 때만 분석할 수 있어, 앱을 열면 대기 중인 알림을 분석합니다.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("분석 대기 ${pendingCount}건", Modifier.weight(1f))
-                        OutlinedButton(onClick = onAnalyze, enabled = !analyzing && pendingCount > 0) {
-                            Text(if (analyzing) "분석 중…" else "지금 분석")
-                        }
-                    }
-                }
-                else -> Unit
-            }
-        }
-    }
-}
-
 /**
- * 다운로드 진행 표시.
- * 시스템(AICore)은 Wi‑Fi·충전·저장 공간 등의 조건이 맞을 때까지 다운로드를 미룰 수 있으므로,
- * 진행이 일정 시간 멈추면 확인할 점과 다시 시도/중단 버튼을 보여 준다.
+ * 기기 내 AI 모델 카드.
+ * 모델 파일은 사용자가 브라우저로 Hugging Face 에서 내려받고, "모델 파일 불러오기"로 앱 안에 복사한다.
  */
 @Composable
-private fun DownloadProgress(
-    state: NanoState,
-    onRetry: () -> Unit,
-    onStopTracking: () -> Unit,
-    onUseRulesOnly: () -> Unit,
+private fun ModelCard(
+    state: ModelState,
+    useLlm: Boolean,
+    pendingCount: Int,
+    analyzing: Boolean,
+    onImport: () -> Unit,
+    onDelete: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onAnalyze: () -> Unit,
 ) {
-    // 5초마다 현재 시각을 갱신해 경과 시간과 멈춤 여부를 계산한다.
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            value = System.currentTimeMillis()
-            delay(5_000)
+    var confirmDelete by remember { mutableStateOf(false) }
+    val mb = 1024 * 1024
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("기기 내 AI 모델", style = MaterialTheme.typography.titleSmall)
+            state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            when (state.status) {
+                ModelStatus.IMPORTING -> {
+                    Text("${state.fileName} 복사 중…", style = MaterialTheme.typography.bodyMedium)
+                    if (state.sizeBytes > 0) {
+                        val fraction = (state.copiedBytes.toFloat() / state.sizeBytes).coerceIn(0f, 1f)
+                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        Text("${state.copiedBytes / mb} / ${state.sizeBytes / mb} MB", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text("${state.copiedBytes / mb} MB", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                ModelStatus.READY -> {
+                    Text(
+                        "${state.fileName} (${state.sizeBytes / mb} MB)" + if (!useLlm) " · 사용 안 함" else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "알림 내용은 기기 밖으로 나가지 않습니다. 앱을 열 때 대기 중인 알림을 분석합니다 (한 건에 수 초).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (useLlm) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("분석 대기 ${pendingCount}건", Modifier.weight(1f))
+                            OutlinedButton(onClick = onAnalyze, enabled = !analyzing && pendingCount > 0) {
+                                Text(if (analyzing) "분석 중…" else "지금 분석")
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onImport) { Text("다른 모델로 교체") }
+                        TextButton(onClick = { confirmDelete = true }) { Text("모델 삭제") }
+                    }
+                }
+                ModelStatus.NOT_INSTALLED -> {
+                    Text(
+                        "지금은 규칙 기반으로 분석합니다. AI 모델 파일을 넣으면 더 정확하게 일정을 찾습니다.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "1) 아래에서 모델을 브라우저로 내려받고  2) '모델 파일 불러오기'로 받은 .task 파일을 고르세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LocalLlmExtractor.RECOMMENDED.forEach { model ->
+                        HorizontalDivider()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${model.name} · ${model.sizeLabel}", style = MaterialTheme.typography.bodyMedium)
+                                Text(model.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { onOpenUrl(model.url) }) { Text("받기") }
+                        }
+                    }
+                    HorizontalDivider()
+                    Button(onClick = onImport) { Text("모델 파일 불러오기") }
+                }
+            }
         }
     }
-    val mb = 1024 * 1024
-    if (state.totalBytes > 0) {
-        val fraction = (state.downloadedBytes.toFloat() / state.totalBytes).coerceIn(0f, 1f)
-        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-        Text(
-            "${state.downloadedBytes / mb} / ${state.totalBytes / mb} MB (${(fraction * 100).toInt()}%)",
-            style = MaterialTheme.typography.bodySmall,
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("모델 삭제") },
+            text = { Text("앱 안에 복사한 모델 파일을 삭제합니다. 일정 감지는 규칙 기반으로 계속 동작합니다.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("삭제") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("취소") } },
         )
-    } else {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text(
-            if (state.downloadedBytes > 0) "${state.downloadedBytes / mb} MB 받음" else "시스템이 다운로드를 준비하고 있습니다…",
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
-    if (state.startedAt > 0) {
-        Text("경과 ${(now - state.startedAt) / 60_000}분", style = MaterialTheme.typography.bodySmall)
-    }
-    val stalled = !state.tracking || (state.lastProgressAt > 0 && now - state.lastProgressAt > STALL_MS)
-    if (stalled) {
-        Text(
-            if (state.tracking) "한동안 진행이 없습니다. 아래를 확인해 주세요." else "시스템이 다운로드 중입니다. 진행 상황을 받지 못하고 있습니다.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-        Text(
-            "• Wi‑Fi에 연결하고 충전기를 꽂아 두세요 (시스템이 Wi‑Fi·충전 중에만 받는 경우가 있습니다)\n" +
-                "• 저장 공간이 수 GB 이상 남아 있는지 확인하세요\n" +
-                "• Play 스토어에서 'AICore', 'Private Compute Services' 앱과 시스템 업데이트를 설치하세요\n" +
-                "• 그동안 일정 감지는 규칙 기반으로 계속 동작합니다",
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onRetry) { Text(if (state.tracking) "다시 요청" else "진행 상황 받기") }
-        if (state.tracking) TextButton(onClick = onStopTracking) { Text("중단") }
-        TextButton(onClick = onUseRulesOnly) { Text("규칙 기반만 사용") }
     }
 }
-
-/** 진행이 이 시간 이상 없으면 멈춘 것으로 보고 안내를 표시한다. */
-private const val STALL_MS = 90_000L
 
 @Composable
 private fun CandidateCard(
@@ -373,7 +361,7 @@ private fun CandidateCard(
                 AssistChip(
                     onClick = {},
                     label = {
-                        val who = if (candidate.analyzedBy == AnalysisSource.NANO) "AI" else "규칙"
+                        val who = if (candidate.analyzedBy == AnalysisSource.LLM) "AI" else "규칙"
                         Text("$who ${(candidate.confidence * 100).toInt()}%")
                     },
                 )
@@ -393,11 +381,11 @@ private fun CandidateCard(
     }
 }
 
-/** 일정 감지 설정: 사용 여부, Gemini Nano, 자동 추가 모드, 저장할 캘린더 */
+/** 일정 감지 설정: 사용 여부, AI 모델, 자동 추가 모드, 저장할 캘린더 */
 @Composable
 private fun ScheduleSettingsDialog(viewModel: ScheduleViewModel, onDismiss: () -> Unit) {
     val enabled by viewModel.enabled.collectAsStateWithLifecycle()
-    val useNano by viewModel.useNano.collectAsStateWithLifecycle()
+    val useLlm by viewModel.useLlm.collectAsStateWithLifecycle()
     val mode by viewModel.mode.collectAsStateWithLifecycle()
     val calendarId by viewModel.calendarId.collectAsStateWithLifecycle()
     val calendars by viewModel.calendars.collectAsStateWithLifecycle()
@@ -426,9 +414,9 @@ private fun ScheduleSettingsDialog(viewModel: ScheduleViewModel, onDismiss: () -
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SwitchRow("알림에서 일정 감지", enabled, viewModel::setEnabled)
-                SwitchRow("Gemini Nano(기기 내 AI) 사용", useNano, viewModel::setUseNano)
+                SwitchRow("기기 내 AI 모델 사용", useLlm, viewModel::setUseLlm)
                 Text(
-                    "지원 기기에서만 동작하며, 미지원 기기는 규칙 기반으로 분석합니다. 어느 쪽이든 알림 내용은 기기 밖으로 나가지 않습니다.",
+                    "모델 파일을 불러온 경우에만 동작하며, 없으면 규칙 기반으로 분석합니다. 어느 쪽이든 알림 내용은 기기 밖으로 나가지 않습니다.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

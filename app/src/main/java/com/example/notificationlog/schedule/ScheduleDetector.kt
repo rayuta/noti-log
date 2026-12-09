@@ -29,15 +29,15 @@ sealed interface AddResult {
  * 알림 → 일정 후보 → 캘린더 흐름을 조율한다.
  *
  * 1) 알림 수신(백그라운드): 규칙 기반 파서로 날짜·시간과 일정 키워드를 확인해 후보를 저장한다.
- *    Gemini Nano 를 쓸 수 있는 기기면 "분석 대기"로, 아니면 바로 "추천"으로 저장한다.
- * 2) 앱이 화면에 있을 때(포그라운드): 분석 대기 후보를 Gemini Nano 로 다시 분석한다.
- *    (Gemini Nano 는 백그라운드 사용이 막혀 있다.)
+ *    AI 모델 파일을 불러와 두었으면 "분석 대기"로, 아니면 바로 "추천"으로 저장한다.
+ * 2) 앱을 열 때: 분석 대기 후보를 기기 내 AI 모델로 다시 분석한다.
+ *    (모델이 0.5~2GB 메모리를 쓰므로 알림 수신 서비스 안에서 바로 돌리지 않는다.)
  * 3) 자동 추가 모드면 확신도가 높은 일정을 선택한 캘린더에 넣는다.
  */
 class ScheduleDetector(
     private val repository: ScheduleRepository,
     private val settings: SettingsRepository,
-    private val nano: GeminiNanoExtractor,
+    private val llm: LocalLlmExtractor,
     private val calendar: CalendarWriter,
 ) {
     private val processMutex = Mutex()
@@ -50,7 +50,7 @@ class ScheduleDetector(
         val parsed = KoreanScheduleParser.parse(captured.title, captured.text, receivedAt) ?: return
         if (parsed.score < KoreanScheduleParser.CANDIDATE_THRESHOLD) return
 
-        val waitForNano = settings.useNanoNow() && settings.nanoAvailableNow()
+        val waitForLlm = settings.useLlmNow() && llm.isInstalled()
         val (start, end) = toMillis(parsed.date, parsed.startTime, parsed.endTime)
         val saved = repository.insert(
             ScheduleCandidateEntity(
@@ -67,76 +67,81 @@ class ScheduleDetector(
                 location = parsed.location,
                 confidence = parsed.score,
                 analyzedBy = AnalysisSource.RULE.name,
-                status = (if (waitForNano) ScheduleStatus.PENDING else ScheduleStatus.SUGGESTED).name,
+                status = (if (waitForLlm) ScheduleStatus.PENDING else ScheduleStatus.SUGGESTED).name,
                 calendarEventId = null,
                 dedupKey = ScheduleRepository.dedupKey(captured.packageName, start, parsed.isAllDay),
                 createdAt = System.currentTimeMillis(),
             )
         ) ?: return
-        // Gemini Nano 를 기다리지 않는 경우(미지원 기기 등) 규칙 결과로 바로 자동 추가를 시도한다.
-        if (!waitForNano) maybeAutoAdd(saved)
+        // AI 분석을 기다리지 않는 경우(모델 없음 등) 규칙 결과로 바로 자동 추가를 시도한다.
+        if (!waitForLlm) maybeAutoAdd(saved)
     }
 
     /**
-     * 분석 대기 후보를 Gemini Nano 로 분석한다. 반드시 앱이 화면에 있을 때 호출해야 한다.
+     * 분석 대기 후보를 기기 내 AI 모델로 분석한다. 앱을 열 때와 "지금 분석"에서 호출한다.
      * @return 처리한 후보 수
      */
     suspend fun processPending(limit: Int = 20): Int = processMutex.withLock {
         if (!settings.scheduleEnabledNow()) return 0
-        val useNano = settings.useNanoNow()
-        val nanoReady = useNano && nano.refreshStatus() == NanoAvailability.AVAILABLE
-        settings.setNanoAvailable(nanoReady)
+        val pending = repository.pending(limit)
+        if (pending.isEmpty()) return 0
+        val llmReady = settings.useLlmNow() && llm.isInstalled()
 
         var processed = 0
-        for (candidate in repository.pending(limit)) {
-            if (!nanoReady) {
-                // Nano 를 끄거나 사용할 수 없게 되면 규칙 결과를 그대로 추천으로 넘긴다.
-                repository.setStatus(candidate.id, ScheduleStatus.SUGGESTED)
-                maybeAutoAdd(candidate.copy(status = ScheduleStatus.SUGGESTED))
-                processed++
-                continue
-            }
-            val receivedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(candidate.receivedAt), zone)
-            val hint = KoreanScheduleParser.parse(candidate.sourceTitle, candidate.sourceText, receivedAt)
-            val result = nano.extract(
-                NanoInput(candidate.appName, candidate.sourceTitle, candidate.sourceText, receivedAt, hint)
-            )
-            when (result) {
-                is NanoResult.Event -> {
-                    val (start, end) = toMillis(result.date, result.startTime, result.endTime)
-                    val updated = repository.updateAnalysis(
-                        candidate,
-                        title = result.title,
-                        startMillis = start,
-                        endMillis = end,
-                        allDay = result.startTime == null,
-                        location = result.location ?: candidate.location,
-                        confidence = result.confidence,
-                        source = AnalysisSource.NANO,
-                        status = ScheduleStatus.SUGGESTED,
-                    )
-                    maybeAutoAdd(updated)
-                }
-                NanoResult.NotEvent -> repository.updateAnalysis(
-                    candidate,
-                    title = candidate.title,
-                    startMillis = candidate.startMillis,
-                    endMillis = candidate.endMillis,
-                    allDay = candidate.allDay,
-                    location = candidate.location,
-                    confidence = 0f,
-                    source = AnalysisSource.NANO,
-                    status = ScheduleStatus.DISMISSED,
-                )
-                is NanoResult.Failed -> {
-                    Log.i(TAG, "Gemini Nano 분석 실패: ${result.reason}")
-                    // 백그라운드 전환·배터리 한도 등은 다음에 다시 시도한다.
-                    if (result.stopBatch) break
+        try {
+            for (candidate in pending) {
+                if (!llmReady) {
+                    // AI 모델을 끄거나 지운 경우 규칙 결과를 그대로 추천으로 넘긴다.
                     repository.setStatus(candidate.id, ScheduleStatus.SUGGESTED)
                     maybeAutoAdd(candidate.copy(status = ScheduleStatus.SUGGESTED))
+                    processed++
+                    continue
                 }
+                val receivedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(candidate.receivedAt), zone)
+                val hint = KoreanScheduleParser.parse(candidate.sourceTitle, candidate.sourceText, receivedAt)
+                val result = llm.extract(
+                    LlmInput(candidate.appName, candidate.sourceTitle, candidate.sourceText, receivedAt, hint)
+                )
+                when (result) {
+                    is LlmResult.Event -> {
+                        val (start, end) = toMillis(result.date, result.startTime, result.endTime)
+                        val updated = repository.updateAnalysis(
+                            candidate,
+                            title = result.title,
+                            startMillis = start,
+                            endMillis = end,
+                            allDay = result.startTime == null,
+                            location = result.location ?: candidate.location,
+                            confidence = result.confidence,
+                            source = AnalysisSource.LLM,
+                            status = ScheduleStatus.SUGGESTED,
+                        )
+                        maybeAutoAdd(updated)
+                    }
+                    LlmResult.NotEvent -> repository.updateAnalysis(
+                        candidate,
+                        title = candidate.title,
+                        startMillis = candidate.startMillis,
+                        endMillis = candidate.endMillis,
+                        allDay = candidate.allDay,
+                        location = candidate.location,
+                        confidence = 0f,
+                        source = AnalysisSource.LLM,
+                        status = ScheduleStatus.DISMISSED,
+                    )
+                    is LlmResult.Failed -> {
+                        Log.i(TAG, "AI 모델 분석 실패: ${result.reason}")
+                        // 모델을 불러오지 못한 경우 등은 다음에 다시 시도한다.
+                        if (result.stopBatch) break
+                        repository.setStatus(candidate.id, ScheduleStatus.SUGGESTED)
+                        maybeAutoAdd(candidate.copy(status = ScheduleStatus.SUGGESTED))
+                    }
+                }
+                processed++
             }
-            processed++
+        } finally {
+            // 분석이 끝나면 모델을 메모리에서 내린다 (0.5~2GB).
+            llm.release()
         }
         processed
     }

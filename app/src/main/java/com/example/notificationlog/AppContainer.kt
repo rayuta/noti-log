@@ -11,7 +11,7 @@ import com.example.notificationlog.data.repository.SettingsRepository
 import com.example.notificationlog.export.NotificationExporter
 import com.example.notificationlog.export.NotificationImporter
 import com.example.notificationlog.schedule.CalendarWriter
-import com.example.notificationlog.schedule.GeminiNanoExtractor
+import com.example.notificationlog.schedule.LocalLlmExtractor
 import com.example.notificationlog.schedule.ScheduleDetector
 
 /**
@@ -35,9 +35,9 @@ class AppContainer(context: Context) {
     val notificationExporter = NotificationExporter(appContext, notificationRepository)
     val notificationImporter = NotificationImporter(appContext, database, settingsRepository)
 
-    // 일정 감지 (규칙 기반 + Gemini Nano, 모두 기기 안에서 처리)
+    // 일정 감지 (규칙 기반 + 기기 내 AI 모델, 모두 기기 안에서 처리)
     val scheduleRepository = ScheduleRepository(database.scheduleCandidateDao())
-    val geminiNano = GeminiNanoExtractor()
+    val localLlm = LocalLlmExtractor(appContext, settingsRepository)
     val calendarWriter = CalendarWriter(appContext)
-    val scheduleDetector = ScheduleDetector(scheduleRepository, settingsRepository, geminiNano, calendarWriter)
+    val scheduleDetector = ScheduleDetector(scheduleRepository, settingsRepository, localLlm, calendarWriter)
 }

@@ -91,7 +91,9 @@ class ScheduleRepository(private val dao: ScheduleCandidateDao) {
         allDay = allDay,
         location = location,
         confidence = confidence,
-        analyzedBy = AnalysisSource.entries.firstOrNull { it.name == analyzedBy } ?: AnalysisSource.RULE,
+        // 이전 버전(Gemini Nano)으로 분석한 기록("NANO")도 AI 모델 분석으로 표시
+        analyzedBy = if (analyzedBy == "NANO") AnalysisSource.LLM
+        else AnalysisSource.entries.firstOrNull { it.name == analyzedBy } ?: AnalysisSource.RULE,
         status = ScheduleStatus.entries.firstOrNull { it.name == status } ?: ScheduleStatus.SUGGESTED,
         calendarEventId = calendarEventId,
     )

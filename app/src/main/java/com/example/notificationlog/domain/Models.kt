@@ -173,11 +173,11 @@ data class ScheduleCandidate(
 /** 일정 후보를 마지막으로 분석한 방식 */
 enum class AnalysisSource(val label: String) {
     RULE("규칙"),
-    NANO("Gemini Nano"),
+    LLM("AI 모델"),
 }
 
 enum class ScheduleStatus(val label: String) {
-    /** 기기 내 AI(Gemini Nano) 분석 대기 - 앱이 화면에 있을 때 처리된다 */
+    /** 기기 내 AI 모델 분석 대기 - 앱을 열 때 처리된다 */
     PENDING("분석 대기"),
     SUGGESTED("추천"),
     ADDED("추가됨"),

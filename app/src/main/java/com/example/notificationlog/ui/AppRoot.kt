@@ -117,7 +117,7 @@ fun AppRoot(rootViewModel: AppRootViewModel = viewModel(factory = AppRootViewMod
     val scope = rememberCoroutineScope()
 
     // 설정 화면에서 돌아올 때마다 권한 상태를 다시 확인해 UI 를 자동 갱신한다.
-    // 또한 Gemini Nano 는 앱이 화면에 있을 때만 쓸 수 있으므로, 이때 대기 중인 일정 후보를 분석한다.
+    // 또한 이때 대기 중인 일정 후보를 기기 내 AI 모델로 분석한다 (화면을 떠나면 중단).
     LifecycleResumeEffect(Unit) {
         NotificationAccess.refresh(context)
         NotificationAccess.requestRebindIfNeeded(context)

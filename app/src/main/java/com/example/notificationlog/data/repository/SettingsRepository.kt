@@ -29,21 +29,22 @@ class SettingsRepository(private val dao: SettingDao) {
     val scheduleMode: Flow<ScheduleMode> = dao.observe(KEY_SCHEDULE_MODE).map { ScheduleMode.fromName(it) }
     /** 일정을 저장할 캘린더 ID (CalendarContract.Calendars._ID). null 이면 미선택 */
     val scheduleCalendarId: Flow<Long?> = dao.observe(KEY_SCHEDULE_CALENDAR).map { it?.toLongOrNull() }
-    /** Gemini Nano 사용 여부 (기기가 지원할 때만 실제로 사용) */
-    val useNano: Flow<Boolean> = dao.observe(KEY_USE_NANO).map { it?.toBooleanStrictOrNull() ?: true }
+    /** 기기 내 AI 모델 사용 여부 (모델 파일을 불러온 경우에만 실제로 사용) */
+    val useLlm: Flow<Boolean> = dao.observe(KEY_USE_LLM).map { it?.toBooleanStrictOrNull() ?: true }
 
     suspend fun scheduleEnabledNow(): Boolean = dao.get(KEY_SCHEDULE_ENABLED)?.toBooleanStrictOrNull() ?: true
     suspend fun scheduleModeNow(): ScheduleMode = ScheduleMode.fromName(dao.get(KEY_SCHEDULE_MODE))
     suspend fun scheduleCalendarIdNow(): Long? = dao.get(KEY_SCHEDULE_CALENDAR)?.toLongOrNull()
-    suspend fun useNanoNow(): Boolean = dao.get(KEY_USE_NANO)?.toBooleanStrictOrNull() ?: true
-    /** 마지막으로 확인한 Gemini Nano 사용 가능 여부 (백그라운드에서는 확인할 수 없어 저장해 둔다) */
-    suspend fun nanoAvailableNow(): Boolean = dao.get(KEY_NANO_AVAILABLE) == "true"
+    suspend fun useLlmNow(): Boolean = dao.get(KEY_USE_LLM)?.toBooleanStrictOrNull() ?: true
+    /** 앱 내부 저장소에 복사한 모델 파일 경로 */
+    suspend fun llmModelPathNow(): String? = dao.get(KEY_LLM_MODEL_PATH)?.ifBlank { null }
 
     suspend fun setScheduleEnabled(enabled: Boolean) = put(KEY_SCHEDULE_ENABLED, enabled.toString())
     suspend fun setScheduleMode(mode: ScheduleMode) = put(KEY_SCHEDULE_MODE, mode.name)
     suspend fun setScheduleCalendarId(id: Long) = put(KEY_SCHEDULE_CALENDAR, id.toString())
-    suspend fun setUseNano(use: Boolean) = put(KEY_USE_NANO, use.toString())
-    suspend fun setNanoAvailable(available: Boolean) = put(KEY_NANO_AVAILABLE, available.toString())
+    suspend fun setUseLlm(use: Boolean) = put(KEY_USE_LLM, use.toString())
+    suspend fun setLlmModelPath(path: String) = put(KEY_LLM_MODEL_PATH, path)
+    suspend fun clearLlmModelPath() = put(KEY_LLM_MODEL_PATH, "")
 
     suspend fun retentionNow(): RetentionPeriod = RetentionPeriod.fromDays(dao.get(KEY_RETENTION)?.toIntOrNull())
     suspend fun recordModeNow(): RecordMode = RecordMode.fromName(dao.get(KEY_RECORD_MODE))
@@ -64,7 +65,7 @@ class SettingsRepository(private val dao: SettingDao) {
         const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
         const val KEY_SCHEDULE_MODE = "schedule_mode"
         const val KEY_SCHEDULE_CALENDAR = "schedule_calendar_id"
-        const val KEY_USE_NANO = "schedule_use_nano"
-        const val KEY_NANO_AVAILABLE = "nano_available"
+        const val KEY_USE_LLM = "schedule_use_llm"
+        const val KEY_LLM_MODEL_PATH = "llm_model_path"
     }
 }

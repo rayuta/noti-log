@@ -1,6 +1,7 @@
 package com.example.notificationlog.ui.schedule
 
 import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,10 +14,8 @@ import com.example.notificationlog.domain.ScheduleMode
 import com.example.notificationlog.domain.ScheduleStatus
 import com.example.notificationlog.schedule.AddResult
 import com.example.notificationlog.schedule.CalendarInfo
-import com.example.notificationlog.schedule.NanoState
+import com.example.notificationlog.schedule.ModelState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -41,7 +40,7 @@ class ScheduleViewModel(private val container: AppContainer) : ViewModel() {
     private val repository = container.scheduleRepository
     private val settings = container.settingsRepository
     private val calendar = container.calendarWriter
-    private val nano = container.geminiNano
+    private val llm = container.localLlm
 
     private val _filter = MutableStateFlow(ScheduleStatus.SUGGESTED)
     val filter: StateFlow<ScheduleStatus> = _filter.asStateFlow()
@@ -59,10 +58,10 @@ class ScheduleViewModel(private val container: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleMode.SUGGEST)
     val calendarId: StateFlow<Long?> = settings.scheduleCalendarId
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-    val useNano: StateFlow<Boolean> = settings.useNano
+    val useLlm: StateFlow<Boolean> = settings.useLlm
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    val nanoState: StateFlow<NanoState> = nano.state
+    val modelState: StateFlow<ModelState> = llm.state
 
     private val _calendars = MutableStateFlow<List<CalendarInfo>>(emptyList())
     val calendars: StateFlow<List<CalendarInfo>> = _calendars.asStateFlow()
@@ -87,11 +86,8 @@ class ScheduleViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { settings.setScheduleMode(value) }
     }
 
-    fun setUseNano(value: Boolean) {
-        viewModelScope.launch {
-            settings.setUseNano(value)
-            if (value) nano.refreshStatus()
-        }
+    fun setUseLlm(value: Boolean) {
+        viewModelScope.launch { settings.setUseLlm(value) }
     }
 
     fun selectCalendar(info: CalendarInfo) {
@@ -102,41 +98,27 @@ class ScheduleViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { _calendars.value = calendar.writableCalendars() }
     }
 
-    private var downloadJob: Job? = null
+    fun refreshModel() {
+        viewModelScope.launch { llm.refresh() }
+    }
 
-    fun refreshNano() {
+    /** 사용자가 고른 모델 파일(.task)을 앱 안으로 복사한다. */
+    fun importModel(uri: Uri) {
         viewModelScope.launch {
-            nano.refreshStatus()
-            // 시스템이 이미 다운로드 중이면 진행 상황을 이어받는다.
-            if (useNano.value && nano.isDownloadingUntracked) downloadNano()
+            llm.importModel(uri)
+            if (llm.isInstalled()) {
+                settings.setUseLlm(true)
+                _events.emit(ScheduleUiEvent.Message("모델을 불러왔습니다. 대기 중인 알림을 분석합니다."))
+                analyzeNow()
+            }
         }
     }
 
-    fun downloadNano() {
-        if (downloadJob?.isActive == true) return
-        downloadJob = viewModelScope.launch { nano.download() }
-    }
-
-    /** 멈춘 다운로드를 다시 요청한다. */
-    fun retryDownload() {
+    fun deleteModel() {
         viewModelScope.launch {
-            downloadJob?.cancelAndJoin()
-            downloadJob = null
-            downloadNano()
+            llm.deleteModel()
+            _events.emit(ScheduleUiEvent.Message("모델 파일을 삭제했습니다"))
         }
-    }
-
-    /** 진행 상황 받기를 멈춘다 (시스템 다운로드 자체는 계속될 수 있음). */
-    fun stopTrackingDownload() {
-        downloadJob?.cancel()
-        downloadJob = null
-        viewModelScope.launch { nano.refreshStatus() }
-    }
-
-    /** Gemini Nano 없이 규칙 기반으로만 사용 */
-    fun useRulesOnly() {
-        stopTrackingDownload()
-        setUseNano(false)
     }
 
     /** 분석 대기 후보를 지금 분석한다 (화면이 보이는 동안). */
