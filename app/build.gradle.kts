@@ -100,4 +100,6 @@ dependencies {
     implementation(libs.mlkit.genai.prompt)
 
     testImplementation(libs.junit)
+    // 단위 테스트에서 XLSX 읽기(XmlPullParser)를 실행하기 위한 구현체 (기기에는 내장되어 있음)
+    testImplementation(libs.kxml2)
 }

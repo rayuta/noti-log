@@ -2,6 +2,12 @@
 
 package com.example.notificationlog.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.window.DialogProperties
+import com.example.notificationlog.export.XlsxExporter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +66,11 @@ fun SettingsScreen(
     val totalCount by viewModel.totalCount.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val launchExport = rememberXlsxExportLauncher { uri -> viewModel.exportAll(uri) }
+    val importState by viewModel.importState.collectAsStateWithLifecycle()
+    // 엑셀 파일 선택 (일부 파일 관리자는 xlsx 를 octet-stream/zip 으로 표시하므로 함께 허용)
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importFrom(uri)
+    }
 
     var showRetentionDialog by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
@@ -129,6 +140,15 @@ fun SettingsScreen(
                 modifier = Modifier.clickable(onClick = launchExport),
             )
             ListItem(
+                headlineContent = { Text("엑셀에서 복원 (XLSX 가져오기)") },
+                supportingContent = {
+                    Text("이전에 내보낸 알림 기록 엑셀 파일을 불러옵니다. 이미 있는 알림은 건너뜁니다.")
+                },
+                modifier = Modifier.clickable {
+                    importLauncher.launch(arrayOf(XlsxExporter.MIME_TYPE, "application/octet-stream", "application/zip"))
+                },
+            )
+            ListItem(
                 headlineContent = { Text("모든 알림 삭제", color = MaterialTheme.colorScheme.error) },
                 supportingContent = { Text("저장된 알림 기록을 모두 삭제합니다. 되돌릴 수 없습니다.") },
                 modifier = Modifier.clickable { confirmDeleteAll = true },
@@ -172,6 +192,71 @@ fun SettingsScreen(
     }
 
     ExportStateDialogs(exportState, onDismiss = viewModel::dismissExport)
+    ImportStateDialogs(
+        state = importState,
+        onDismiss = viewModel::dismissImport,
+        onKeepForever = viewModel::keepImportedForever,
+    )
+}
+
+/** 엑셀 복원 진행/완료/실패 대화상자 */
+@Composable
+private fun ImportStateDialogs(state: ImportState, onDismiss: () -> Unit, onKeepForever: () -> Unit) {
+    when (state) {
+        ImportState.Idle -> Unit
+        is ImportState.Running -> AlertDialog(
+            onDismissRequest = {},
+            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+            confirmButton = {},
+            title = { Text("복원하는 중") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator()
+                    Text(
+                        if (state.processed > 0) "${state.processed}행 처리함…" else "엑셀 파일을 읽고 있습니다…",
+                        modifier = Modifier.padding(start = 16.dp),
+                    )
+                }
+            },
+        )
+        is ImportState.Done -> {
+            val r = state.result
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text("복원 완료") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("새로 복원한 알림: ${r.inserted}건")
+                        if (r.duplicates > 0) Text("이미 있어서 건너뜀: ${r.duplicates}건")
+                        if (r.failed > 0) Text("읽지 못한 행: ${r.failed}건", color = MaterialTheme.colorScheme.error)
+                        if (r.olderThanRetention > 0) {
+                            Text(
+                                "${r.olderThanRetention}건은 현재 보관 기간(${r.retention.label})보다 오래되어 " +
+                                    "다음 자동 정리 때 삭제됩니다. 보관 기간을 무기한으로 바꾸면 모두 유지됩니다.",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (r.olderThanRetention > 0) {
+                        TextButton(onClick = onKeepForever) { Text("무기한으로 변경") }
+                    } else {
+                        TextButton(onClick = onDismiss) { Text("확인") }
+                    }
+                },
+                dismissButton = {
+                    if (r.olderThanRetention > 0) TextButton(onClick = onDismiss) { Text("그대로 두기") }
+                },
+            )
+        }
+        is ImportState.Failed -> AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("복원 실패") },
+            text = { Text(state.message) },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("확인") } },
+        )
+    }
 }
 
 @Composable

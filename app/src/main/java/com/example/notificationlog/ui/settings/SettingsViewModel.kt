@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.notificationlog.AppContainer
 import com.example.notificationlog.NotificationLogApp
 import com.example.notificationlog.domain.AppInfo
+import com.example.notificationlog.export.ImportResult
 import com.example.notificationlog.domain.NotificationQuery
 import com.example.notificationlog.domain.RecordMode
 import com.example.notificationlog.domain.RetentionPeriod
@@ -69,6 +70,37 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun dismissExport() = exportController.dismiss()
 
+    // ---- 엑셀 복원 ----
+
+    private val _importState = MutableStateFlow<ImportState>(ImportState.Idle)
+    val importState: StateFlow<ImportState> = _importState.asStateFlow()
+
+    /** 이전에 내보낸 XLSX 파일에서 알림 기록을 복원한다 (백그라운드 처리). */
+    fun importFrom(uri: Uri) {
+        if (_importState.value is ImportState.Running) return
+        _importState.value = ImportState.Running(0)
+        viewModelScope.launch {
+            _importState.value = try {
+                val result = container.notificationImporter.import(uri) { processed ->
+                    _importState.value = ImportState.Running(processed)
+                }
+                ImportState.Done(result)
+            } catch (e: Exception) {
+                ImportState.Failed(e.message ?: "알 수 없는 오류가 발생했습니다")
+            }
+        }
+    }
+
+    fun dismissImport() {
+        _importState.value = ImportState.Idle
+    }
+
+    /** 복원한 오래된 알림이 자동 정리로 지워지지 않도록 보관 기간을 무기한으로 바꾼다. */
+    fun keepImportedForever() {
+        viewModelScope.launch { settings.setRetention(RetentionPeriod.FOREVER) }
+        dismissImport()
+    }
+
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -77,6 +109,14 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             }
         }
     }
+}
+
+/** 엑셀 복원 진행 상태 */
+sealed interface ImportState {
+    data object Idle : ImportState
+    data class Running(val processed: Int) : ImportState
+    data class Done(val result: ImportResult) : ImportState
+    data class Failed(val message: String) : ImportState
 }
 
 /** 앱 선택 목록의 한 줄 */

@@ -120,6 +120,24 @@ object NotificationCategories {
         "voicemail" to "음성 메시지",
     )
 
+    /**
+     * label() 의 역변환: "메시지 (채널: abc)" → ("msg", "abc").
+     * 엑셀 복원 시 카테고리/채널 정보를 되살리는 데 쓴다.
+     */
+    fun parseLabel(label: String): Pair<String?, String?> {
+        val text = label.trim()
+        if (text.isEmpty()) return null to null
+        CHANNEL_ONLY.matchEntire(text)?.let { return null to it.groupValues[1].trim() }
+        val withChannel = WITH_CHANNEL.matchEntire(text)
+        val categoryLabel = withChannel?.groupValues?.get(1)?.trim() ?: text
+        val channel = withChannel?.groupValues?.get(2)?.trim()
+        val code = labels.entries.firstOrNull { it.value == categoryLabel }?.key ?: categoryLabel
+        return code.ifEmpty { null } to channel?.ifEmpty { null }
+    }
+
+    private val CHANNEL_ONLY = Regex("""채널:\s*(.*)""")
+    private val WITH_CHANNEL = Regex("""(.*?)\s*\(채널:\s*(.*)\)""")
+
     fun label(category: String?, channelId: String?): String {
         val cat = category?.let { labels[it] ?: it }
         return when {

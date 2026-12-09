@@ -48,6 +48,13 @@ interface NotificationDao {
     )
     suspend fun countRecentSame(packageName: String, title: String, text: String, since: Long): Int
 
+    /** 복원 시 중복 확인: 같은 앱·제목·본문이 같은 초(秒)에 이미 있는지 ((packageName, postedAt) 인덱스 사용) */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM notifications WHERE packageName = :packageName " +
+            "AND postedAt BETWEEN :from AND :to AND title = :title AND text = :text)"
+    )
+    suspend fun existsSame(packageName: String, title: String, text: String, from: Long, to: Long): Boolean
+
     @Query("UPDATE notifications SET isFavorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 
