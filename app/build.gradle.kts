@@ -20,6 +20,17 @@ android {
         versionName = "1.0.0"
     }
 
+    // CI 빌드마다 새 디버그 키가 생성되면 업데이트 설치가 "앱이 설치되지 않음"으로 실패한다.
+    // 저장소에 고정한 디버그 키(표준 디버그 비밀번호)로 항상 같은 서명을 사용한다. 배포용 키가 아니다.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

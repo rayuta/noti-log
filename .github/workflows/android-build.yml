@@ -73,10 +73,15 @@ jobs:
         shell: bash
         run: |
           AAPT="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort | tail -n 1)"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -n 1)"
           {
             echo '### APK permissions'
             echo '```'
             "$AAPT" dump permissions app/build/outputs/apk/debug/app-debug.apk
+            echo '```'
+            echo '### APK signing certificate (빌드마다 같아야 업데이트 설치 가능)'
+            echo '```'
+            "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -i 'SHA-256'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
