@@ -1,0 +1,32 @@
+name: Probe LLM runtime (temporary)
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - shell: bash
+        run: |
+          B=https://dl.google.com/android/maven2/com/google/mediapipe
+          echo "=== maven"; curl -fsSL $B/group-index.xml | grep -i 'genai\|tasks-core' || true
+          V=$(curl -fsSL $B/tasks-genai/maven-metadata.xml | grep -oP '(?<=<latest>)[^<]+'); echo "LATEST tasks-genai=$V"
+          curl -fsSL $B/tasks-genai/$V/tasks-genai-$V.pom | grep -A2 '<artifactId>' | grep -v '^--' | paste - - - || true
+          mkdir w && cd w && curl -fsSL -o g.aar $B/tasks-genai/$V/tasks-genai-$V.aar && mkdir g && (cd g && unzip -q ../g.aar && echo "=== manifest" && cat AndroidManifest.xml && ls jni/* | head && unzip -q -o classes.jar -d cls)
+          CL=$(cd g/cls && find . -name '*.class' | grep -i 'genai/llminference/[A-Za-z]*\(\$[A-Za-z]*\)\?\.class$' | sed 's|^\./||; s|\.class$||; s|/|.|g')
+          echo "$CL"; javap -public -cp g/cls $CL 2>&1 | grep -v 'zz\|AutoValue' | head -300
+          cd ..
+          echo "=== HF models"
+          for r in litert-community/Gemma3-1B-IT litert-community/gemma-3-270m-it litert-community/Qwen2.5-1.5B-Instruct litert-community/Qwen2.5-0.5B-Instruct litert-community/Qwen3-0.6B litert-community/Qwen3-1.7B google/gemma-3n-E2B-it-litert-lm litert-community/Hammer2.1-1.5b; do
+            echo "== $r"
+            curl -sS "https://huggingface.co/api/models/$r?blobs=true" | python3 -c '
+          import json,sys
+          try: d=json.load(sys.stdin)
+          except Exception as e: print("  error",e); sys.exit()
+          if "error" in d: print("  ",d["error"]); sys.exit()
+          print("  gated:",d.get("gated"),"license:",(d.get("cardData") or {}).get("license"),"downloads:",d.get("downloads"))
+          for f in d.get("siblings",[]):
+            n=f["rfilename"]
+            if n.endswith((".task",".litertlm",".tflite",".bin")): print("   ",n, round((f.get("size") or 0)/1e6),"MB")
+          '
+          done
