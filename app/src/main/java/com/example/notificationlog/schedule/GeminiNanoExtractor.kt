@@ -10,15 +10,21 @@ import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.SystemInstruction
 import com.google.mlkit.genai.prompt.TextPart
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Gemini Nano(기기 내 모델) 사용 가능 상태 */
 enum class NanoAvailability(val label: String) {
@@ -32,6 +38,14 @@ enum class NanoAvailability(val label: String) {
 data class NanoState(
     val availability: NanoAvailability = NanoAvailability.UNKNOWN,
     val downloadedBytes: Long = 0,
+    /** 받아야 할 전체 크기 (0 이면 아직 모름) */
+    val totalBytes: Long = 0,
+    /** 이 앱에서 다운로드를 시작한 시각 */
+    val startedAt: Long = 0,
+    /** 마지막으로 진행 상황이 바뀐 시각 (멈춤 감지용) */
+    val lastProgressAt: Long = 0,
+    /** 이 앱이 다운로드 진행 상황을 받고 있는지 */
+    val tracking: Boolean = false,
     val message: String? = null,
 )
 
@@ -81,40 +95,103 @@ class GeminiNanoExtractor {
     private val _state = MutableStateFlow(NanoState())
     val state: StateFlow<NanoState> = _state.asStateFlow()
 
-    suspend fun refreshStatus(): NanoAvailability {
-        val availability = try {
-            when (model.checkStatus()) {
-                FeatureStatus.AVAILABLE -> NanoAvailability.AVAILABLE
-                FeatureStatus.DOWNLOADABLE -> NanoAvailability.DOWNLOADABLE
-                FeatureStatus.DOWNLOADING -> NanoAvailability.DOWNLOADING
-                else -> NanoAvailability.UNAVAILABLE
-            }
-        } catch (e: Exception) {
-            // AICore 가 없는 기기 등
-            Log.i(TAG, "Gemini Nano 상태 확인 실패", e)
-            NanoAvailability.UNAVAILABLE
+    /** 지금 다운로드 진행 상황을 받고 있는지 (중복 실행 방지) */
+    private val downloading = AtomicBoolean(false)
+
+    private suspend fun queryStatus(): NanoAvailability = try {
+        when (model.checkStatus()) {
+            FeatureStatus.AVAILABLE -> NanoAvailability.AVAILABLE
+            FeatureStatus.DOWNLOADABLE -> NanoAvailability.DOWNLOADABLE
+            FeatureStatus.DOWNLOADING -> NanoAvailability.DOWNLOADING
+            else -> NanoAvailability.UNAVAILABLE
         }
-        _state.value = _state.value.copy(availability = availability, message = null)
+    } catch (e: Exception) {
+        // AICore 가 없는 기기 등
+        Log.i(TAG, "Gemini Nano 상태 확인 실패", e)
+        NanoAvailability.UNAVAILABLE
+    }
+
+    suspend fun refreshStatus(): NanoAvailability {
+        val availability = queryStatus()
+        _state.update { current ->
+            when {
+                // 다운로드 진행 상황을 받는 중에는 완료(AVAILABLE)만 반영하고 진행 정보는 유지한다.
+                current.tracking && availability != NanoAvailability.AVAILABLE -> current
+                availability == NanoAvailability.DOWNLOADING -> current.copy(availability = availability)
+                else -> NanoState(availability)
+            }
+        }
         return availability
     }
 
-    /** 모델 다운로드 (시스템 AICore 가 내려받음, 수백 MB ~ 1GB 이상일 수 있음) */
+    /** 앱이 다운로드 진행 상황을 받지 않는 상태에서 시스템이 다운로드 중인지 */
+    val isDownloadingUntracked: Boolean
+        get() = !downloading.get() && _state.value.availability == NanoAvailability.DOWNLOADING
+
+    /**
+     * 모델 다운로드 요청. 실제 다운로드는 시스템(AICore)이 하며 수백 MB ~ 수 GB 일 수 있다.
+     *
+     * 진행 이벤트가 오지 않는 경우(시스템이 Wi‑Fi·충전 등 조건을 기다리거나 백그라운드로 진행)를 대비해
+     * 주기적으로 상태를 다시 확인하고, 완료되면 바로 "사용 가능"으로 바꾼다.
+     * 이미 시스템이 다운로드 중이면 다시 요청해 진행 상황을 이어받는다.
+     */
     suspend fun download() {
+        if (!downloading.compareAndSet(false, true)) return
+        val now = System.currentTimeMillis()
+        _state.update { NanoState(NanoAvailability.DOWNLOADING, it.downloadedBytes, it.totalBytes, now, now, tracking = true) }
         try {
-            model.download().collect { status ->
-                when (status) {
-                    is DownloadStatus.DownloadStarted ->
-                        _state.value = NanoState(NanoAvailability.DOWNLOADING)
-                    is DownloadStatus.DownloadProgress ->
-                        _state.value = NanoState(NanoAvailability.DOWNLOADING, status.totalBytesDownloaded)
-                    is DownloadStatus.DownloadCompleted ->
-                        _state.value = NanoState(NanoAvailability.AVAILABLE)
-                    is DownloadStatus.DownloadFailed ->
-                        _state.value = NanoState(NanoAvailability.DOWNLOADABLE, message = describe(status.e))
+            coroutineScope {
+                val collector = launch {
+                    model.download().collect { status ->
+                        val t = System.currentTimeMillis()
+                        when (status) {
+                            is DownloadStatus.DownloadStarted -> _state.update {
+                                it.copy(totalBytes = status.bytesToDownload, lastProgressAt = t, message = null)
+                            }
+                            is DownloadStatus.DownloadProgress -> _state.update {
+                                it.copy(downloadedBytes = status.totalBytesDownloaded, lastProgressAt = t, message = null)
+                            }
+                            is DownloadStatus.DownloadCompleted -> _state.value = NanoState(NanoAvailability.AVAILABLE)
+                            is DownloadStatus.DownloadFailed -> _state.value = NanoState(
+                                NanoAvailability.DOWNLOADABLE,
+                                message = "다운로드 실패: ${describe(status.e)} (코드 ${status.e.errorCode})",
+                            )
+                        }
+                    }
+                }
+                // 진행 이벤트가 끊겨도 완료를 놓치지 않도록 상태를 주기적으로 확인
+                launch {
+                    while (collector.isActive) {
+                        delay(STATUS_POLL_MS)
+                        if (queryStatus() == NanoAvailability.AVAILABLE) {
+                            _state.value = NanoState(NanoAvailability.AVAILABLE)
+                            collector.cancel()
+                        }
+                    }
                 }
             }
+            // 다운로드 흐름이 결과 없이 끝났으면 실제 상태를 다시 확인한다.
+            if (_state.value.availability == NanoAvailability.DOWNLOADING) {
+                val status = queryStatus()
+                _state.value = if (status == NanoAvailability.DOWNLOADING) {
+                    _state.value.copy(tracking = false)
+                } else {
+                    NanoState(status)
+                }
+            }
+        } catch (e: CancellationException) {
+            // 사용자가 취소하거나 화면을 떠난 경우: 시스템 다운로드는 계속될 수 있으므로 상태만 정리
+            _state.update { if (it.availability == NanoAvailability.DOWNLOADING) it.copy(tracking = false) else it }
+            throw e
+        } catch (e: GenAiException) {
+            _state.value = NanoState(
+                NanoAvailability.DOWNLOADABLE,
+                message = "다운로드 실패: ${describe(e)} (코드 ${e.errorCode})",
+            )
         } catch (e: Exception) {
-            _state.value = NanoState(NanoAvailability.DOWNLOADABLE, message = e.message)
+            _state.value = NanoState(NanoAvailability.DOWNLOADABLE, message = "다운로드 실패: ${e.message}")
+        } finally {
+            downloading.set(false)
         }
     }
 
@@ -206,6 +283,7 @@ class GeminiNanoExtractor {
 
     companion object {
         private const val TAG = "GeminiNano"
+        private const val STATUS_POLL_MS = 10_000L
 
         private val STOP_BATCH_CODES = setOf(
             GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED,

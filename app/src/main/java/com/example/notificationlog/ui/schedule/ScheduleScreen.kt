@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,6 +79,7 @@ import com.example.notificationlog.schedule.NanoState
 import com.example.notificationlog.ui.common.AppIcon
 import com.example.notificationlog.ui.common.CenterMessage
 import com.example.notificationlog.ui.common.Formatters
+import kotlinx.coroutines.delay
 
 /** 일정 탭: 알림에서 감지한 일정 후보 확인 → 캘린더 추가 */
 @Composable
@@ -151,6 +153,9 @@ fun ScheduleScreen(viewModel: ScheduleViewModel = viewModel(factory = ScheduleVi
                     pendingCount = counts[ScheduleStatus.PENDING] ?: 0,
                     analyzing = analyzing,
                     onDownload = viewModel::downloadNano,
+                    onRetry = viewModel::retryDownload,
+                    onStopTracking = viewModel::stopTrackingDownload,
+                    onUseRulesOnly = viewModel::useRulesOnly,
                     onAnalyze = viewModel::analyzeNow,
                 )
             }
@@ -229,6 +234,9 @@ private fun NanoCard(
     pendingCount: Int,
     analyzing: Boolean,
     onDownload: () -> Unit,
+    onRetry: () -> Unit,
+    onStopTracking: () -> Unit,
+    onUseRulesOnly: () -> Unit,
     onAnalyze: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -243,17 +251,16 @@ private fun NanoCard(
             if (useNano) when (state.availability) {
                 NanoAvailability.DOWNLOADABLE -> {
                     Text(
-                        "모델은 시스템(AICore)이 내려받으며 용량이 클 수 있습니다. Wi‑Fi 연결을 권장합니다.",
+                        "모델은 시스템(AICore)이 내려받으며 용량이 클 수 있습니다. Wi‑Fi 연결을 권장합니다. " +
+                            "다운로드 전에도 일정 감지는 규칙 기반으로 동작합니다.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    OutlinedButton(onClick = onDownload) { Text("모델 다운로드") }
-                }
-                NanoAvailability.DOWNLOADING -> {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (state.downloadedBytes > 0) {
-                        Text("${state.downloadedBytes / (1024 * 1024)} MB 받음", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onDownload) { Text(if (state.message != null) "다시 시도" else "모델 다운로드") }
+                        TextButton(onClick = onUseRulesOnly) { Text("규칙 기반만 사용") }
                     }
                 }
+                NanoAvailability.DOWNLOADING -> DownloadProgress(state, onRetry, onStopTracking, onUseRulesOnly)
                 NanoAvailability.AVAILABLE -> {
                     Text(
                         "알림 내용은 기기 밖으로 나가지 않습니다. Gemini Nano는 앱이 화면에 있을 때만 분석할 수 있어, 앱을 열면 대기 중인 알림을 분석합니다.",
@@ -271,6 +278,68 @@ private fun NanoCard(
         }
     }
 }
+
+/**
+ * 다운로드 진행 표시.
+ * 시스템(AICore)은 Wi‑Fi·충전·저장 공간 등의 조건이 맞을 때까지 다운로드를 미룰 수 있으므로,
+ * 진행이 일정 시간 멈추면 확인할 점과 다시 시도/중단 버튼을 보여 준다.
+ */
+@Composable
+private fun DownloadProgress(
+    state: NanoState,
+    onRetry: () -> Unit,
+    onStopTracking: () -> Unit,
+    onUseRulesOnly: () -> Unit,
+) {
+    // 5초마다 현재 시각을 갱신해 경과 시간과 멈춤 여부를 계산한다.
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(5_000)
+        }
+    }
+    val mb = 1024 * 1024
+    if (state.totalBytes > 0) {
+        val fraction = (state.downloadedBytes.toFloat() / state.totalBytes).coerceIn(0f, 1f)
+        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+        Text(
+            "${state.downloadedBytes / mb} / ${state.totalBytes / mb} MB (${(fraction * 100).toInt()}%)",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    } else {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(
+            if (state.downloadedBytes > 0) "${state.downloadedBytes / mb} MB 받음" else "시스템이 다운로드를 준비하고 있습니다…",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (state.startedAt > 0) {
+        Text("경과 ${(now - state.startedAt) / 60_000}분", style = MaterialTheme.typography.bodySmall)
+    }
+    val stalled = !state.tracking || (state.lastProgressAt > 0 && now - state.lastProgressAt > STALL_MS)
+    if (stalled) {
+        Text(
+            if (state.tracking) "한동안 진행이 없습니다. 아래를 확인해 주세요." else "시스템이 다운로드 중입니다. 진행 상황을 받지 못하고 있습니다.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        Text(
+            "• Wi‑Fi에 연결하고 충전기를 꽂아 두세요 (시스템이 Wi‑Fi·충전 중에만 받는 경우가 있습니다)\n" +
+                "• 저장 공간이 수 GB 이상 남아 있는지 확인하세요\n" +
+                "• Play 스토어에서 'AICore', 'Private Compute Services' 앱과 시스템 업데이트를 설치하세요\n" +
+                "• 그동안 일정 감지는 규칙 기반으로 계속 동작합니다",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onRetry) { Text(if (state.tracking) "다시 요청" else "진행 상황 받기") }
+        if (state.tracking) TextButton(onClick = onStopTracking) { Text("중단") }
+        TextButton(onClick = onUseRulesOnly) { Text("규칙 기반만 사용") }
+    }
+}
+
+/** 진행이 이 시간 이상 없으면 멈춘 것으로 보고 안내를 표시한다. */
+private const val STALL_MS = 90_000L
 
 @Composable
 private fun CandidateCard(

@@ -15,6 +15,8 @@ import com.example.notificationlog.schedule.AddResult
 import com.example.notificationlog.schedule.CalendarInfo
 import com.example.notificationlog.schedule.NanoState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -100,12 +102,41 @@ class ScheduleViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { _calendars.value = calendar.writableCalendars() }
     }
 
+    private var downloadJob: Job? = null
+
     fun refreshNano() {
-        viewModelScope.launch { nano.refreshStatus() }
+        viewModelScope.launch {
+            nano.refreshStatus()
+            // 시스템이 이미 다운로드 중이면 진행 상황을 이어받는다.
+            if (useNano.value && nano.isDownloadingUntracked) downloadNano()
+        }
     }
 
     fun downloadNano() {
-        viewModelScope.launch { nano.download() }
+        if (downloadJob?.isActive == true) return
+        downloadJob = viewModelScope.launch { nano.download() }
+    }
+
+    /** 멈춘 다운로드를 다시 요청한다. */
+    fun retryDownload() {
+        viewModelScope.launch {
+            downloadJob?.cancelAndJoin()
+            downloadJob = null
+            downloadNano()
+        }
+    }
+
+    /** 진행 상황 받기를 멈춘다 (시스템 다운로드 자체는 계속될 수 있음). */
+    fun stopTrackingDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        viewModelScope.launch { nano.refreshStatus() }
+    }
+
+    /** Gemini Nano 없이 규칙 기반으로만 사용 */
+    fun useRulesOnly() {
+        stopTrackingDownload()
+        setUseNano(false)
     }
 
     /** 분석 대기 후보를 지금 분석한다 (화면이 보이는 동안). */
